@@ -79,7 +79,7 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
         }
 
         getServer().getPluginManager().registerEvents(this, this);
-        if (getServer().getPluginManager().isPluginEnabled(ShopHighlightTeams.PLUGIN_NAME)) {
+        if (ShopHighlightTeams.isShopFinderEnabled(getServer().getPluginManager())) {
             startShopHighlightSync();
         }
         getServer().getOnlinePlayers().forEach(this::synchronizeSidebar);
@@ -115,14 +115,14 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onPluginEnable(PluginEnableEvent event) {
-        if (ShopHighlightTeams.PLUGIN_NAME.equals(event.getPlugin().getName())) {
+        if (ShopHighlightTeams.isShopFinderPlugin(event.getPlugin().getName())) {
             startShopHighlightSync();
         }
     }
 
     @EventHandler
     public void onPluginDisable(PluginDisableEvent event) {
-        if (ShopHighlightTeams.PLUGIN_NAME.equals(event.getPlugin().getName())) {
+        if (ShopHighlightTeams.isShopFinderPlugin(event.getPlugin().getName())) {
             stopShopHighlightSync();
         }
     }

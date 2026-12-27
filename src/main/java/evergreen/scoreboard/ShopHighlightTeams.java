@@ -9,8 +9,21 @@ import org.bukkit.scoreboard.Scoreboard;
 import org.bukkit.scoreboard.Team;
 
 final class ShopHighlightTeams {
-    static final String PLUGIN_NAME = "PerchShopFinder";
+    private static final Set<String> PLUGIN_NAMES = Set.of("EvergreenShopFinder", "PerchShopFinder");
     private static final String TEAM_PREFIX = "shop_highlight_";
+
+    static boolean isShopFinderPlugin(String name) {
+        return name != null && PLUGIN_NAMES.contains(name);
+    }
+
+    static boolean isShopFinderEnabled(org.bukkit.plugin.PluginManager pluginManager) {
+        for (String name : PLUGIN_NAMES) {
+            if (pluginManager.isPluginEnabled(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private record Highlight(ChatColor color, Set<String> entries) {}
 
