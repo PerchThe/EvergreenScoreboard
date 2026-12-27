@@ -33,13 +33,15 @@ final class PlayerSidebar {
     private Map<String, Module> selection;
     private SidebarColor color;
     private boolean visible;
+    private boolean showOptions;
     private int usedRows;
 
-    PlayerSidebar(Scoreboard scoreboard, Map<String, Module> selection, SidebarColor color, boolean visible, boolean alt) {
+    PlayerSidebar(Scoreboard scoreboard, Map<String, Module> selection, SidebarColor color, boolean visible, boolean showOptions, boolean alt) {
         this.scoreboard = scoreboard;
         this.alt = alt;
         this.color = color;
         this.visible = visible;
+        this.showOptions = showOptions;
         this.objective = scoreboard.registerNewObjective("evergreen_sb", Criteria.DUMMY, Component.empty());
         objective.numberFormat(NumberFormat.blank());
         objective.setDisplaySlot(DisplaySlot.SIDEBAR);
@@ -79,6 +81,14 @@ final class PlayerSidebar {
         this.visible = visible;
     }
 
+    boolean showOptions() {
+        return showOptions;
+    }
+
+    void setShowOptions(boolean showOptions) {
+        this.showOptions = showOptions;
+    }
+
     boolean isShowing(Player player) {
         return player.getScoreboard().equals(scoreboard);
     }
@@ -101,7 +111,7 @@ final class PlayerSidebar {
     }
 
     void refresh(SidebarText text, Function<String, Component> render) {
-        Rendered sidebar = render(text, selection.values(), color, render);
+        Rendered sidebar = render(text, selection.values(), color, showOptions, render);
         if (!sidebar.title().equals(displayedTitle)) {
             objective.displayName(sidebar.title());
             displayedTitle = sidebar.title();
@@ -127,6 +137,11 @@ final class PlayerSidebar {
 
     static Rendered render(SidebarText text, Collection<Module> selection, SidebarColor color,
                            Function<String, Component> render) {
+        return render(text, selection, color, true, render);
+    }
+
+    static Rendered render(SidebarText text, Collection<Module> selection, SidebarColor color,
+                           boolean showOptions, Function<String, Component> render) {
         Function<String, Component> renderColored = line ->
                 render.apply(line.replace("<color>", color.legacy()).replace("<color-accent>", color.accentLegacy()));
         Component title = renderColored.apply(text.title());
@@ -159,7 +174,7 @@ final class PlayerSidebar {
         for (int i = 1; i < rows.size(); i++) {
             contentWidth = Math.max(contentWidth, SidebarTextWidth.width(rows.get(i)));
         }
-        Component options = text.optionsLine() == null ? null : renderColored.apply(text.optionsLine());
+        Component options = (!showOptions || text.optionsLine() == null) ? null : renderColored.apply(text.optionsLine());
         if (options != null && contentWidth == 0 && selection.isEmpty()) {
             contentWidth = SidebarTextWidth.width(options);
         }

@@ -65,7 +65,7 @@ final class ModuleMenu implements InventoryHolder {
             case REORDER -> drawOrder(sidebar);
             case COLORS -> drawColors(sidebar.color());
         }
-        drawVisibility(sidebar.visible());
+        drawVisibility(sidebar.visible(), sidebar.showOptions());
     }
 
     private void drawPresets(ScoreboardSettings.SidebarText text, SidebarColor color,
@@ -85,17 +85,27 @@ final class ModuleMenu implements InventoryHolder {
         drawCustomizationButtons(color);
     }
 
-    private void drawVisibility(boolean visible) {
+    private void drawVisibility(boolean visible, boolean showOptions) {
         GuiSettings.MenuButton button = layout().buttons().get(Button.VISIBILITY);
         if (button == null) {
             return;
         }
         Component status = Component.text(visible ? "Visible" : "Hidden");
-        inventory.setItem(button.slot(), styledItem(button.visibilityStyle(visible),
+        ItemStack stack = styledItem(button.visibilityStyle(visible),
                 visible ? Material.LIME_CUSHION : Material.GRAY_CUSHION,
                 Component.text(visible ? "Hide scoreboard" : "Show scoreboard",
                         visible ? NamedTextColor.GREEN : NamedTextColor.WHITE),
-                List.of(Component.text("Scoreboard: ", NamedTextColor.WHITE).append(status)), Map.of("status", status), null));
+                List.of(Component.text("Scoreboard: ", NamedTextColor.WHITE).append(status)), Map.of("status", status), null);
+        ItemMeta meta = stack.getItemMeta();
+        if (meta != null) {
+            List<Component> lore = meta.lore() == null ? new ArrayList<>() : new ArrayList<>(meta.lore());
+            lore.add(Component.empty());
+            lore.add(LEGACY.deserialize("&#7db597Right-click &fto toggle \"Options: /sb\" " + (showOptions ? "&a(ON)" : "&c(OFF)"))
+                    .decoration(TextDecoration.ITALIC, false));
+            meta.lore(lore);
+            stack.setItemMeta(meta);
+        }
+        inventory.setItem(button.slot(), stack);
     }
 
     private void drawModules(List<Module> modules, PlayerSidebar sidebar) {

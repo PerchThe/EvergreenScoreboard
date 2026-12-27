@@ -50,6 +50,7 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
     private NamespacedKey selectionKey;
     private NamespacedKey colorKey;
     private NamespacedKey visibilityKey;
+    private NamespacedKey optionsKey;
     private ScoreboardSettings settings;
     private AltSidebarSettings altSettings;
     private GuiSettings guiSettings;
@@ -68,6 +69,7 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
         selectionKey = new NamespacedKey(this, "modules");
         colorKey = new NamespacedKey(this, "color");
         visibilityKey = new NamespacedKey(this, "visible");
+        optionsKey = new NamespacedKey(this, "show_options");
         try {
             loadSettings();
         } catch (IOException | InvalidConfigurationException exception) {
@@ -140,6 +142,23 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
             }
             return true;
         }
+        if (args.length == 1 && (args[0].equalsIgnoreCase("footer") || args[0].equalsIgnoreCase("options"))) {
+            if (!(sender instanceof Player player)) {
+                sender.sendMessage("Only players can toggle the scoreboard footer.");
+                return true;
+            }
+            PlayerSidebar sidebar = synchronizeSidebar(player);
+            if (sidebar != null && !sidebar.alt()) {
+                sidebar.setShowOptions(!sidebar.showOptions());
+                player.getPersistentDataContainer().set(optionsKey, PersistentDataType.BOOLEAN, sidebar.showOptions());
+                refreshSidebar(player, sidebar);
+                player.sendMessage(Component.text(
+                        "Scoreboard \"Options: /sb\" line " + (sidebar.showOptions() ? "enabled." : "hidden."),
+                        sidebar.showOptions() ? NamedTextColor.GREEN : NamedTextColor.GRAY
+                ));
+            }
+            return true;
+        }
         if (args.length != 0) {
             return false;
         }
@@ -158,10 +177,16 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        if (args.length == 1 && sender.hasPermission("evergreen.scoreboard.reload")
-                && (!(sender instanceof Player player) || access(player) == Access.STANDARD)
-                && "reload".regionMatches(true, 0, args[0], 0, args[0].length())) {
-            return List.of("reload");
+        if (args.length == 1 && (!(sender instanceof Player player) || access(player) == Access.STANDARD)) {
+            List<String> suggestions = new ArrayList<>();
+            if ("footer".regionMatches(true, 0, args[0], 0, args[0].length())) {
+                suggestions.add("footer");
+            }
+            if (sender.hasPermission("evergreen.scoreboard.reload")
+                    && "reload".regionMatches(true, 0, args[0], 0, args[0].length())) {
+                suggestions.add("reload");
+            }
+            return suggestions;
         }
         return List.of();
     }
@@ -173,7 +198,9 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
         }
         event.setCancelled(true);
         ClickType click = event.getClick();
-        if ((click != ClickType.LEFT && !(menu.view() == ModuleMenu.View.REORDER && click == ClickType.RIGHT))
+        int rawSlot = event.getRawSlot();
+        boolean isRightClickVisibility = click == ClickType.RIGHT && menu.isVisibilitySlot(rawSlot);
+        if ((click != ClickType.LEFT && !isRightClickVisibility && !(menu.view() == ModuleMenu.View.REORDER && click == ClickType.RIGHT))
                 || !(event.getWhoClicked() instanceof Player player)) {
             return;
         }
@@ -182,8 +209,15 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
         if (sidebar == null || sidebar.alt() || access(player) != Access.STANDARD) {
             return;
         }
-        int slot = event.getRawSlot();
+        int slot = rawSlot;
         if (slot < 0) {
+            return;
+        }
+        if (isRightClickVisibility) {
+            sidebar.setShowOptions(!sidebar.showOptions());
+            player.getPersistentDataContainer().set(optionsKey, PersistentDataType.BOOLEAN, sidebar.showOptions());
+            refreshSidebar(player, sidebar);
+            drawMenu(player, sidebar, menu);
             return;
         }
         if (click == ClickType.LEFT) {
@@ -342,11 +376,12 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
             shopHighlightTeams.copyTo(scoreboard);
         }
         if (access == Access.ALT) {
-            sidebar = new PlayerSidebar(scoreboard, altSettings.selection(), altSettings.color(), true, true);
+            sidebar = new PlayerSidebar(scoreboard, altSettings.selection(), altSettings.color(), true, true, true);
         } else {
             initializePreferences(player);
             boolean visible = player.getPersistentDataContainer().getOrDefault(visibilityKey, PersistentDataType.BOOLEAN, true);
-            sidebar = new PlayerSidebar(scoreboard, loadSelection(player), loadColor(player), visible, false);
+            boolean showOptions = player.getPersistentDataContainer().getOrDefault(optionsKey, PersistentDataType.BOOLEAN, true);
+            sidebar = new PlayerSidebar(scoreboard, loadSelection(player), loadColor(player), visible, showOptions, false);
         }
         sidebars.put(id, sidebar);
         applyVisibility(player, sidebar);
