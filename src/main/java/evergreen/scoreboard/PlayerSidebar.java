@@ -106,7 +106,8 @@ final class PlayerSidebar {
 
     void restore(Player player) {
         if (isShowing(player)) {
-            player.setScoreboard(previous);
+            Scoreboard target = previous != null ? previous : player.getServer().getScoreboardManager().getMainScoreboard();
+            player.setScoreboard(target);
         }
     }
 

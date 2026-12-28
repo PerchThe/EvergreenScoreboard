@@ -4,7 +4,7 @@ refresh-interval-ticks: 20
 # Cache PlaceholderAPI results per player for this many milliseconds.
 # Values are checked on the next sidebar render. Use 0 to resolve on every render.
 placeholderapi-refresh-intervals:
-  default-refresh-interval: 1000
+  default-refresh-interval: 900
   "%griefprevention_remainingclaims%": 2000
 
 # Modules appear in this order. The key is the saved ID, so keep it when

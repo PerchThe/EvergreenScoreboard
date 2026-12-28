@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Level;
+import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
@@ -42,6 +43,12 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
 
     private static final String USE_PERMISSION = "evergreen.scoreboard.use";
     private static final String ALT_PERMISSION = "evergreen.scoreboard.alt";
+    private static final String RELOAD_PERMISSION = "evergreen.scoreboard.reload";
+    private static final Pattern HEX_COLOR = Pattern.compile("&#([0-9a-fA-F]{6})");
+    private static final LegacyComponentSerializer SECTION_SERIALIZER = LegacyComponentSerializer.builder()
+            .character('\u00a7')
+            .hexColors()
+            .build();
     private static final String DEFAULT_PRESET = "general";
     private static final String LEGACY_DEFAULT_PRESET = "everyday";
     private static final String DEFAULT_COLOR = "EVER_GREEN";
@@ -129,17 +136,17 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (sender instanceof Player player && access(player) != Access.STANDARD) {
-            synchronizeSidebar(player);
-            player.sendMessage(Component.text("Scoreboard customization is unavailable for this account.", NamedTextColor.RED));
-            return true;
-        }
         if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
-            if (sender.hasPermission("evergreen.scoreboard.reload")) {
+            if (sender.hasPermission(RELOAD_PERMISSION) || sender.isOp()) {
                 reloadSettings(sender);
             } else {
                 sender.sendMessage(Component.text("You don't have permission to reload the scoreboard.", NamedTextColor.RED));
             }
+            return true;
+        }
+        if (sender instanceof Player player && access(player) != Access.STANDARD) {
+            synchronizeSidebar(player);
+            player.sendMessage(Component.text("Scoreboard customization is unavailable for this account.", NamedTextColor.RED));
             return true;
         }
         if (args.length == 1 && (args[0].equalsIgnoreCase("footer") || args[0].equalsIgnoreCase("options"))) {
@@ -177,12 +184,13 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        if (args.length == 1 && (!(sender instanceof Player player) || access(player) == Access.STANDARD)) {
+        if (args.length == 1) {
             List<String> suggestions = new ArrayList<>();
-            if ("footer".regionMatches(true, 0, args[0], 0, args[0].length())) {
+            if ((!(sender instanceof Player player) || access(player) == Access.STANDARD)
+                    && "footer".regionMatches(true, 0, args[0], 0, args[0].length())) {
                 suggestions.add("footer");
             }
-            if (sender.hasPermission("evergreen.scoreboard.reload")
+            if ((sender.hasPermission(RELOAD_PERMISSION) || sender.isOp())
                     && "reload".regionMatches(true, 0, args[0], 0, args[0].length())) {
                 suggestions.add("reload");
             }
@@ -347,10 +355,20 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
     }
 
     private static Access access(Player player) {
-        if (player.hasPermission(ALT_PERMISSION)) {
+        if (hasExplicitAltPermission(player)) {
             return Access.ALT;
         }
         return player.hasPermission(USE_PERMISSION) ? Access.STANDARD : Access.NONE;
+    }
+
+    private static boolean hasExplicitAltPermission(Player player) {
+        if (player.isOp()
+                || player.hasPermission("*")
+                || player.hasPermission("evergreen.*")
+                || player.hasPermission("evergreen.scoreboard.*")) {
+            return false;
+        }
+        return player.isPermissionSet(ALT_PERMISSION) && player.hasPermission(ALT_PERMISSION);
     }
 
     private PlayerSidebar synchronizeSidebar(Player player) {
@@ -557,9 +575,18 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
     }
 
     private void refreshSidebar(Player player, PlayerSidebar sidebar) {
-        if (sidebar.visible() && sidebar.isShowing(player)) {
-            renderSidebar(player, sidebar);
+        if (!sidebar.visible()) {
+            return;
         }
+        if (!sidebar.isShowing(player)) {
+            if (!player.getScoreboard().equals(getServer().getScoreboardManager().getMainScoreboard())) {
+                return;
+            }
+            renderSidebar(player, sidebar);
+            sidebar.show(player);
+            return;
+        }
+        renderSidebar(player, sidebar);
     }
 
     private void renderSidebar(Player player, PlayerSidebar sidebar) {
@@ -569,7 +596,8 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
     private Component renderLine(Player player, String template) {
         String line = settings.placeholderReplacements().apply(template, part -> resolvePlaceholders(player, part, template));
         line = line.replace('\r', ' ').replace('\n', ' ');
-        return LegacyComponentSerializer.legacySection().deserialize(
+        line = HEX_COLOR.matcher(line).replaceAll("\u00a7#$1");
+        return SECTION_SERIALIZER.deserialize(
                 org.bukkit.ChatColor.translateAlternateColorCodes('&', line));
     }
 
@@ -578,6 +606,12 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
             return part;
         }
         String line = part.replace("%world%", player.getWorld().getName());
+        if (line.contains("%player_x%") || line.contains("%player_y%") || line.contains("%player_z%")) {
+            Location location = player.getLocation();
+            line = line.replace("%player_x%", Integer.toString(location.getBlockX()))
+                    .replace("%player_y%", Integer.toString(location.getBlockY()))
+                    .replace("%player_z%", Integer.toString(location.getBlockZ()));
+        }
         if (line.indexOf('%') >= 0) {
             try {
                 line = settings.placeholderRefreshIntervals().resolve(player, line);
@@ -586,12 +620,6 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
                     getLogger().log(Level.WARNING, "Could not resolve placeholders in " + template, exception);
                 }
             }
-        }
-        if (line.contains("%player_x%") || line.contains("%player_y%") || line.contains("%player_z%")) {
-            Location location = player.getLocation();
-            line = line.replace("%player_x%", Integer.toString(location.getBlockX()))
-                    .replace("%player_y%", Integer.toString(location.getBlockY()))
-                    .replace("%player_z%", Integer.toString(location.getBlockZ()));
         }
         return line;
     }

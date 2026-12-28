@@ -14,7 +14,8 @@ import org.bukkit.configuration.InvalidConfigurationException;
 final class PlaceholderRefreshIntervals {
     private static final String KEY = "placeholderapi-refresh-intervals";
     private static final String DEFAULT_KEY = "default-refresh-interval";
-    private static final int DEFAULT_MILLIS = 1000;
+    private static final int DEFAULT_MILLIS = 900;
+    private static final long JITTER_MARGIN_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
     // PAPI accepts spaces in parameters, but a space before the first underscore ends a candidate.
     private static final Pattern TOKEN = Pattern.compile("%[^%_ ]*(?:_[^%]*)?%");
 
@@ -76,13 +77,15 @@ final class PlaceholderRefreshIntervals {
         if (interval == 0) {
             return PlaceholderAPI.setPlaceholders(player, token);
         }
+        long now = System.nanoTime();
         Map<String, CachedValue> values = playerValues.computeIfAbsent(player.getUniqueId(), id -> new HashMap<>());
         CachedValue cached = values.get(token);
-        if (cached != null && System.nanoTime() - cached.expiresAt() < 0) {
+        if (cached != null && now - cached.expiresAt() < 0) {
             return cached.text();
         }
         String value = PlaceholderAPI.setPlaceholders(player, token);
-        values.put(token, new CachedValue(value, System.nanoTime() + interval));
+        long effectiveInterval = interval - Math.min(JITTER_MARGIN_NANOS, interval / 4);
+        values.put(token, new CachedValue(value, now + effectiveInterval));
         return value;
     }
 
