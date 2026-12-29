@@ -165,7 +165,18 @@ final class ModuleMenu implements InventoryHolder {
         List<Integer> slots = groupSlots(groupEntry);
         List<Module> children = groupEntry.children();
         for (int index = 0; index < children.size() && index < slots.size(); index++) {
-            drawModuleItem(slots.get(index), children.get(index), sidebar, remaining, renderLine);
+            Module child = children.get(index);
+            int freed = 0;
+            if (!sidebar.selection().containsKey(child.id())) {
+                for (Module sibling : children) {
+                    if (!sibling.id().equals(child.id())
+                            && sidebar.selection().containsKey(sibling.id())
+                            && (child.exclusiveInGroup() || sibling.exclusiveInGroup())) {
+                        freed += sibling.rows();
+                    }
+                }
+            }
+            drawModuleItem(slots.get(index), child, sidebar, remaining + freed, renderLine);
         }
         drawCustomizationButtons(sidebar.color());
         drawBackButton(View.MODULES);

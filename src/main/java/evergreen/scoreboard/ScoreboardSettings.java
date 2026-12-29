@@ -31,9 +31,10 @@ record ScoreboardSettings(int refreshTicks, SidebarText sidebar, List<Module> mo
 
     record GroupEntry(ModuleGroup group, List<Module> children) implements CatalogEntry {}
 
-    record Module(String id, Component name, List<String> lines, String group, Component description) {
+    record Module(String id, Component name, List<String> lines, String group, Component description,
+                  boolean exclusiveInGroup) {
         Module(String id, Component name, List<String> lines) {
-            this(id, name, lines, null, null);
+            this(id, name, lines, null, null, false);
         }
 
         int rows() {
@@ -189,7 +190,8 @@ record ScoreboardSettings(int refreshTicks, SidebarText sidebar, List<Module> mo
                 }
                 Component description = module.isString("description") && !module.getString("description").isBlank()
                         ? legacy.deserialize(module.getString("description")) : null;
-                modules.add(new Module(id, name, lines, groupId, description));
+                boolean exclusiveInGroup = module.getBoolean("exclusive-in-group", false);
+                modules.add(new Module(id, name, lines, groupId, description, exclusiveInGroup));
             }
         }
 

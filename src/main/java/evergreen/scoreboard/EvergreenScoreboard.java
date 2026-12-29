@@ -298,14 +298,41 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
     private void toggleModule(Player player, PlayerSidebar sidebar, ModuleMenu menu, Module module) {
         List<String> selected = new ArrayList<>(sidebar.selection().keySet());
         if (!selected.remove(module.id())) {
-            if (sidebar.usedRows() + module.rows() > ScoreboardSettings.MODULE_ROWS) {
+            int insertAt = -1;
+            if (module.group() != null) {
+                ScoreboardSettings.GroupEntry groupEntry = settings.findGroup(module.group());
+                if (groupEntry != null) {
+                    java.util.Set<String> toRemove = new java.util.HashSet<>();
+                    for (Module sibling : groupEntry.children()) {
+                        if (sibling.id().equals(module.id())) {
+                            continue;
+                        }
+                        if (module.exclusiveInGroup() || sibling.exclusiveInGroup()) {
+                            toRemove.add(sibling.id());
+                        }
+                    }
+                    if (!toRemove.isEmpty()) {
+                        for (int i = 0; i < selected.size(); i++) {
+                            if (toRemove.contains(selected.get(i))) {
+                                insertAt = i;
+                                break;
+                            }
+                        }
+                        selected.removeIf(toRemove::contains);
+                    }
+                }
+            }
+            int usedAfterReplace = settings.fitSelection(selected).values().stream().mapToInt(Module::rows).sum();
+            if (usedAfterReplace + module.rows() > ScoreboardSettings.MODULE_ROWS) {
                 player.sendMessage(Component.text().color(NamedTextColor.RED).append(module.name())
                         .append(Component.text(" needs " + module.rows() + " "
                                 + (module.rows() == 1 ? "row" : "rows") + ". Free up space before adding it."))
                         .build());
                 return;
             }
-            int index = module.insertionIndex(selected.size());
+            int index = (insertAt >= 0 && insertAt <= selected.size())
+                    ? insertAt
+                    : module.insertionIndex(selected.size());
             if (index < 0) {
                 sendDividerPlacementMessage(player);
                 return;
