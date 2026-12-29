@@ -241,7 +241,7 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
                 changeMenuView(player, sidebar, menu, destination);
                 return;
             }
-            if (menu.changePage(slot, settings.modules().size())) {
+            if (menu.changePage(slot, settings.catalog().size())) {
                 drawMenu(player, sidebar, menu);
                 return;
             }
@@ -276,11 +276,26 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
             }
             return;
         }
-        Module module = menu.moduleAt(settings.modules(), slot);
-        if (module == null) {
+        if (menu.view() == ModuleMenu.View.GROUP) {
+            Module module = menu.groupModuleAt(settings, slot);
+            if (module == null) {
+                return;
+            }
+            toggleModule(player, sidebar, menu, module);
             return;
         }
+        ScoreboardSettings.CatalogEntry entry = menu.catalogEntryAt(settings.catalog(), slot);
+        if (entry == null) {
+            return;
+        }
+        if (entry instanceof ScoreboardSettings.GroupEntry groupEntry) {
+            openGroupView(player, sidebar, menu, groupEntry);
+            return;
+        }
+        toggleModule(player, sidebar, menu, ((ScoreboardSettings.ModuleEntry) entry).module());
+    }
 
+    private void toggleModule(Player player, PlayerSidebar sidebar, ModuleMenu menu, Module module) {
         List<String> selected = new ArrayList<>(sidebar.selection().keySet());
         if (!selected.remove(module.id())) {
             if (sidebar.usedRows() + module.rows() > ScoreboardSettings.MODULE_ROWS) {
@@ -298,6 +313,17 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
             selected.add(index, module.id());
         }
         updateSelection(player, sidebar, menu, selected);
+    }
+
+    private void openGroupView(Player player, PlayerSidebar sidebar, ModuleMenu menu, ScoreboardSettings.GroupEntry groupEntry) {
+        getServer().getScheduler().runTask(this, () -> {
+            if (!isCurrentMenu(player, sidebar, menu)) {
+                return;
+            }
+            ModuleMenu next = menu.openGroup(groupEntry);
+            drawMenu(player, sidebar, next);
+            player.openInventory(next.getInventory());
+        });
     }
 
     @EventHandler

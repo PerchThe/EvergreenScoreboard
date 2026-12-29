@@ -2,7 +2,10 @@ package evergreen.scoreboard;
 
 import evergreen.scoreboard.GuiSettings.Button;
 import evergreen.scoreboard.GuiSettings.Layout;
+import evergreen.scoreboard.ScoreboardSettings.CatalogEntry;
+import evergreen.scoreboard.ScoreboardSettings.GroupEntry;
 import evergreen.scoreboard.ScoreboardSettings.Module;
+import evergreen.scoreboard.ScoreboardSettings.ModuleEntry;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -12,6 +15,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.inventory.Inventory;
@@ -21,15 +25,17 @@ import org.bukkit.inventory.meta.ItemMeta;
 
 final class ModuleMenu implements InventoryHolder {
     private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.legacyAmpersand();
+    private static final PlainTextComponentSerializer PLAIN = PlainTextComponentSerializer.plainText();
     private static final Component SELECT_COLOR = LEGACY.deserialize("&8» &#7db597Click here &fto select.");
     private static final Component COLOR_SELECTED = LEGACY.deserialize("&8» &#7db597SELECTED");
     private static final Component MOVE_UP = LEGACY.deserialize("&#7db597Left click &fto move up.");
     private static final Component MOVE_DOWN = LEGACY.deserialize("&#7db597Right click &fto move down.");
     private static final Component ADD_MODULE = LEGACY.deserialize("&#7db597Click here &fto &aadd&f.");
     private static final Component REMOVE_MODULE = LEGACY.deserialize("&#7db597Click here &fto &cremove&f.");
+    private static final Component OPEN_GROUP = LEGACY.deserialize("&#7db597Click here &fto &achoose&f.");
 
     enum View {
-        PRESETS, MODULES, REORDER, COLORS
+        PRESETS, MODULES, GROUP, REORDER, COLORS
     }
 
     private final GuiSettings settings;
@@ -37,18 +43,24 @@ final class ModuleMenu implements InventoryHolder {
     private int page;
     private View view;
     private View backView;
+    private String activeGroupId;
+    private Component activeGroupTitle;
 
     ModuleMenu(GuiSettings settings) {
-        this(settings, View.PRESETS, 0, View.PRESETS);
+        this(settings, View.PRESETS, 0, View.PRESETS, null, null);
     }
 
-    private ModuleMenu(GuiSettings settings, View view, int page, View backView) {
+    private ModuleMenu(GuiSettings settings, View view, int page, View backView,
+                       String activeGroupId, Component activeGroupTitle) {
         this.settings = settings;
         this.view = view;
         this.page = page;
         this.backView = backView;
+        this.activeGroupId = activeGroupId;
+        this.activeGroupTitle = activeGroupTitle;
         Layout layout = layout();
-        this.inventory = Bukkit.createInventory(this, layout.size(), layout.title());
+        Component title = (view == View.GROUP && activeGroupTitle != null) ? activeGroupTitle : layout.title();
+        this.inventory = Bukkit.createInventory(this, layout.size(), title);
     }
 
     @Override
@@ -61,7 +73,8 @@ final class ModuleMenu implements InventoryHolder {
         layout().decorations().forEach((slot, item) -> inventory.setItem(slot, item.clone()));
         switch (view) {
             case PRESETS -> drawPresets(scoreboard.sidebar(), sidebar.color(), renderLine);
-            case MODULES -> drawModules(scoreboard.modules(), sidebar);
+            case MODULES -> drawModules(scoreboard.catalog(), sidebar);
+            case GROUP -> drawGroup(scoreboard, sidebar, renderLine);
             case REORDER -> drawOrder(sidebar);
             case COLORS -> drawColors(sidebar.color());
         }
@@ -108,32 +121,21 @@ final class ModuleMenu implements InventoryHolder {
         inventory.setItem(button.slot(), stack);
     }
 
-    private void drawModules(List<Module> modules, PlayerSidebar sidebar) {
+    private void drawModules(List<CatalogEntry> catalog, PlayerSidebar sidebar) {
         Layout layout = layout();
         int perPage = layout.entrySlots().size();
-        int lastPage = lastPage(modules.size(), perPage);
+        int lastPage = lastPage(catalog.size(), perPage);
         page = Math.clamp(page, 0, lastPage);
         int remaining = ScoreboardSettings.MODULE_ROWS - sidebar.usedRows();
         int start = page * perPage;
-        for (int index = 0; index < perPage && start + index < modules.size(); index++) {
-            Module module = modules.get(start + index);
-            boolean selected = sidebar.selection().containsKey(module.id());
-            boolean fits = module.rows() <= remaining;
-            boolean canPlace = module.insertionIndex(sidebar.selection().size()) >= 0;
-            boolean canAdd = fits && canPlace;
-            Material icon = selected ? Material.LIME_CUSHION : canAdd ? Material.GRAY_CUSHION : Material.RED_CUSHION;
-            ButtonStyle style = selected ? settings.entries().selected()
-                    : canAdd ? settings.entries().available() : settings.entries().noSpace();
-            Component action = selected
-                    ? REMOVE_MODULE
-                    : canAdd ? ADD_MODULE
-                    : Component.text(fits ? "A divider needs content on both sides." : "Free up more rows first",
-                            NamedTextColor.RED);
-            String cost = module.rows() + (module.rows() == 1 ? " row" : " rows");
-            Component name = module.name().colorIfAbsent(NamedTextColor.WHITE);
-            inventory.setItem(layout.entrySlots().get(index), styledItem(style, icon, name,
-                    List.of(Component.text(cost, NamedTextColor.WHITE), action),
-                    Map.of("module", module.name(), "rows", Component.text(module.rows())), null));
+        for (int index = 0; index < perPage && start + index < catalog.size(); index++) {
+            CatalogEntry entry = catalog.get(start + index);
+            int slot = layout.entrySlots().get(index);
+            if (entry instanceof ModuleEntry(Module module)) {
+                drawModuleItem(slot, module, sidebar, remaining, null);
+            } else if (entry instanceof GroupEntry groupEntry) {
+                drawGroupEntryItem(slot, groupEntry, sidebar, remaining);
+            }
         }
         drawCustomizationButtons(sidebar.color());
         drawBackButton(View.PRESETS);
@@ -151,6 +153,119 @@ final class ModuleMenu implements InventoryHolder {
         if (page < lastPage) {
             drawButton(Button.NEXT_PAGE, Material.ARROW, Component.text("Next page"), List.of());
         }
+    }
+
+    private void drawGroup(ScoreboardSettings scoreboard, PlayerSidebar sidebar, Function<String, Component> renderLine) {
+        GroupEntry groupEntry = scoreboard.findGroup(activeGroupId);
+        if (groupEntry == null) {
+            drawModules(scoreboard.catalog(), sidebar);
+            return;
+        }
+        int remaining = ScoreboardSettings.MODULE_ROWS - sidebar.usedRows();
+        List<Integer> slots = groupSlots(groupEntry);
+        List<Module> children = groupEntry.children();
+        for (int index = 0; index < children.size() && index < slots.size(); index++) {
+            drawModuleItem(slots.get(index), children.get(index), sidebar, remaining, renderLine);
+        }
+        drawCustomizationButtons(sidebar.color());
+        drawBackButton(View.MODULES);
+        drawButton(Button.INFO, Material.PAPER,
+                Component.text(sidebar.usedRows() + "/" + ScoreboardSettings.MODULE_ROWS
+                        + " module rows used", NamedTextColor.GOLD),
+                List.of(Component.text(remaining + " rows available", NamedTextColor.WHITE),
+                        Component.text("You can enable multiple!", NamedTextColor.GRAY)),
+                Map.of("used", Component.text(sidebar.usedRows()), "max", Component.text(ScoreboardSettings.MODULE_ROWS),
+                        "remaining", Component.text(remaining), "page", Component.text(1),
+                        "pages", Component.text(1)));
+    }
+
+    private void drawModuleItem(int slot, Module module, PlayerSidebar sidebar, int remaining,
+                                Function<String, Component> renderLine) {
+        boolean selected = sidebar.selection().containsKey(module.id());
+        boolean fits = module.rows() <= remaining;
+        boolean canPlace = module.insertionIndex(sidebar.selection().size()) >= 0;
+        boolean canAdd = fits && canPlace;
+        Material icon = selected ? Material.LIME_CUSHION : canAdd ? Material.GRAY_CUSHION : Material.RED_CUSHION;
+        ButtonStyle style = selected ? settings.entries().selected()
+                : canAdd ? settings.entries().available() : settings.entries().noSpace();
+        Component action = selected
+                ? REMOVE_MODULE
+                : canAdd ? ADD_MODULE
+                : Component.text(fits ? "A divider needs content on both sides." : "Free up more rows first",
+                        NamedTextColor.RED);
+        String cost = module.rows() + (module.rows() == 1 ? " row" : " rows");
+        Component name = module.name().colorIfAbsent(NamedTextColor.WHITE);
+        List<Component> lore = new ArrayList<>();
+        if (module.description() != null) {
+            lore.add(module.description());
+        }
+        if (renderLine != null) {
+            SidebarColor color = sidebar.color();
+            if (!lore.isEmpty()) {
+                lore.add(Component.empty());
+            }
+            for (String rawLine : module.lines()) {
+                if (ScoreboardSettings.TOP_DIVIDER.equals(rawLine) || ScoreboardSettings.BOTTOM_DIVIDER.equals(rawLine)) {
+                    continue;
+                }
+                String colored = rawLine.replace("<color>", color.legacy())
+                        .replace("<color-accent>", color.accentLegacy());
+                lore.add(renderLine.apply(colored));
+            }
+            lore.add(Component.empty());
+        }
+        lore.add(Component.text(cost, NamedTextColor.WHITE));
+        lore.add(action);
+        inventory.setItem(slot, styledItem(style, icon, name, lore,
+                Map.of("module", module.name(), "rows", Component.text(module.rows())), null));
+    }
+
+    private void drawGroupEntryItem(int slot, GroupEntry groupEntry, PlayerSidebar sidebar, int remaining) {
+        List<Module> children = groupEntry.children();
+        List<Module> activeChildren = children.stream()
+                .filter(child -> sidebar.selection().containsKey(child.id()))
+                .toList();
+        boolean hasActive = !activeChildren.isEmpty();
+        boolean anyCanAdd = children.stream()
+                .anyMatch(child -> child.rows() <= remaining && child.insertionIndex(sidebar.selection().size()) >= 0);
+        Material icon = hasActive ? Material.LIME_CUSHION : anyCanAdd ? Material.GRAY_CUSHION : Material.RED_CUSHION;
+        ButtonStyle style = hasActive ? settings.entries().selected()
+                : anyCanAdd ? settings.entries().available() : settings.entries().noSpace();
+        int minRows = children.stream().mapToInt(Module::rows).min().orElse(1);
+        int maxRows = children.stream().mapToInt(Module::rows).max().orElse(1);
+        String cost = minRows == maxRows
+                ? minRows + (minRows == 1 ? " row each" : " rows each")
+                : minRows + "-" + maxRows + " rows each";
+
+        List<Component> lore = new ArrayList<>();
+        if (groupEntry.group().description() != null) {
+            lore.add(groupEntry.group().description());
+        }
+        lore.add(Component.text(cost, NamedTextColor.WHITE));
+        if (hasActive) {
+            lore.add(Component.empty());
+            lore.add(LEGACY.deserialize("&#7db597Selected (" + activeChildren.size() + "):"));
+            for (Module child : activeChildren) {
+                String label = PLAIN.serialize(child.name()).replaceFirst("^\\|\\s*", "").trim();
+                lore.add(LEGACY.deserialize("&8• &f" + label));
+            }
+        }
+        lore.add(Component.empty());
+        lore.add(hasActive || anyCanAdd
+                ? OPEN_GROUP
+                : Component.text("Free up more rows first", NamedTextColor.RED));
+
+        Component name = groupEntry.group().name().colorIfAbsent(NamedTextColor.WHITE);
+        inventory.setItem(slot, styledItem(style, icon, name, lore,
+                Map.of("module", groupEntry.group().name(), "rows", Component.text(minRows)), null));
+    }
+
+    private List<Integer> groupSlots(GroupEntry groupEntry) {
+        List<Integer> custom = groupEntry.group().slots();
+        if (!custom.isEmpty() && custom.size() >= groupEntry.children().size()) {
+            return custom;
+        }
+        return layout().entrySlots();
     }
 
     private void drawCustomizationButtons(SidebarColor color) {
@@ -213,7 +328,11 @@ final class ModuleMenu implements InventoryHolder {
     }
 
     private void drawBackButton(View destination) {
-        String target = destination == View.MODULES ? "modules" : "presets";
+        String target = switch (destination) {
+            case MODULES -> "modules";
+            case GROUP -> "group";
+            default -> "presets";
+        };
         drawButton(Button.BACK, Material.ARROW, Component.text("Back to " + target), List.of(),
                 Map.of("destination", Component.text(target)));
     }
@@ -242,13 +361,28 @@ final class ModuleMenu implements InventoryHolder {
         return view == View.COLORS && slot >= 0 && slot == settings.customColor().slot();
     }
 
-    Module moduleAt(List<Module> modules, int slot) {
+    CatalogEntry catalogEntryAt(List<CatalogEntry> catalog, int slot) {
         int index = entryIndex(slot);
         if (index < 0) {
             return null;
         }
         index += page * layout().entrySlots().size();
-        return index < modules.size() ? modules.get(index) : null;
+        return index < catalog.size() ? catalog.get(index) : null;
+    }
+
+    Module groupModuleAt(ScoreboardSettings scoreboard, int slot) {
+        if (view != View.GROUP) {
+            return null;
+        }
+        GroupEntry groupEntry = scoreboard.findGroup(activeGroupId);
+        if (groupEntry == null) {
+            return null;
+        }
+        int index = groupSlots(groupEntry).indexOf(slot);
+        if (index < 0 || index >= groupEntry.children().size()) {
+            return null;
+        }
+        return groupEntry.children().get(index);
     }
 
     int entryIndex(int slot) {
@@ -257,7 +391,7 @@ final class ModuleMenu implements InventoryHolder {
 
     View destination(int slot) {
         Layout layout = layout();
-        if (view == View.PRESETS || view == View.MODULES) {
+        if (view == View.PRESETS || view == View.MODULES || view == View.GROUP) {
             if (slot == layout.button(Button.REORDER)) {
                 return View.REORDER;
             }
@@ -266,6 +400,9 @@ final class ModuleMenu implements InventoryHolder {
             }
             if (view == View.PRESETS) {
                 return slot == layout.button(Button.EDIT) ? View.MODULES : null;
+            }
+            if (view == View.GROUP) {
+                return slot == layout.button(Button.BACK) ? View.MODULES : null;
             }
             return slot == layout.button(Button.BACK) ? View.PRESETS : null;
         }
@@ -293,6 +430,9 @@ final class ModuleMenu implements InventoryHolder {
     }
 
     boolean switchInPlace(View destination) {
+        if (view == View.GROUP || destination == View.GROUP) {
+            return false;
+        }
         Layout target = settings.layout(destination);
         if (inventory.getSize() != target.size() || !layout().title().equals(target.title())) {
             return false;
@@ -303,7 +443,14 @@ final class ModuleMenu implements InventoryHolder {
     }
 
     ModuleMenu newView(View destination) {
-        return new ModuleMenu(settings, destination, page, backViewFor(destination));
+        boolean keepGroup = destination == View.GROUP || destination == View.REORDER || destination == View.COLORS;
+        return new ModuleMenu(settings, destination, page, backViewFor(destination),
+                keepGroup ? activeGroupId : null, keepGroup ? activeGroupTitle : null);
+    }
+
+    ModuleMenu openGroup(GroupEntry groupEntry) {
+        return new ModuleMenu(settings, View.GROUP, page, View.MODULES,
+                groupEntry.group().id(), groupEntry.group().title());
     }
 
     private View backViewFor(View destination) {

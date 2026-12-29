@@ -174,7 +174,7 @@ record GuiSettings(Layout presetLayout, Layout modules, Layout reorder, Layout c
     Layout layout(ModuleMenu.View view) {
         return switch (view) {
             case PRESETS -> presetLayout;
-            case MODULES -> modules;
+            case MODULES, GROUP -> modules;
             case REORDER -> reorder;
             case COLORS -> colors;
         };
