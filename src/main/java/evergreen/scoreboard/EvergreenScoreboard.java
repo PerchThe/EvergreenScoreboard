@@ -62,6 +62,7 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
     private AltSidebarSettings altSettings;
     private GuiSettings guiSettings;
     private BukkitTask refreshTask;
+    private int refreshBucket;
     private ShopHighlightTeams shopHighlightTeams;
     private BukkitTask shopHighlightTask;
 
@@ -598,8 +599,8 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
             var teams = new ShopHighlightTeams(getServer().getScoreboardManager().getMainScoreboard());
             teams.refresh(sidebars.values());
             shopHighlightTeams = teams;
-            // ShopFinder's rainbow glow changes every ten ticks.
-            shopHighlightTask = getServer().getScheduler().runTaskTimer(this, () -> teams.refresh(sidebars.values()), 1, 1);
+            // ShopFinder's rainbow glow changes every ten ticks; polling every 5 ticks preserves responsiveness with 5x less work.
+            shopHighlightTask = getServer().getScheduler().runTaskTimer(this, () -> teams.refresh(sidebars.values()), 1, 5);
         }
     }
 
@@ -616,15 +617,23 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
         if (refreshTask != null) {
             refreshTask.cancel();
         }
-        int interval = settings.refreshTicks();
+        int interval = Math.max(1, settings.refreshTicks());
+        int buckets = (interval >= 4 && interval % 4 == 0) ? 4 : 1;
+        int tickStep = interval / buckets;
+        refreshBucket = 0;
         refreshTask = getServer().getScheduler().runTaskTimer(this, () -> {
+            int activeBucket = refreshBucket;
+            refreshBucket = (refreshBucket + 1) % buckets;
             for (Player player : getServer().getOnlinePlayers()) {
+                if (buckets > 1 && Math.floorMod(player.getUniqueId().hashCode(), buckets) != activeBucket) {
+                    continue;
+                }
                 PlayerSidebar sidebar = synchronizeSidebar(player);
                 if (sidebar != null) {
                     refreshSidebar(player, sidebar);
                 }
             }
-        }, interval, interval);
+        }, tickStep, tickStep);
     }
 
     private void refreshSidebar(Player player, PlayerSidebar sidebar) {
@@ -643,15 +652,26 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
     }
 
     private void renderSidebar(Player player, PlayerSidebar sidebar) {
-        sidebar.refresh(sidebar.alt() ? altSettings.text() : settings.sidebar(), line -> renderLine(player, line));
+        sidebar.refreshCached(
+                sidebar.alt() ? altSettings.text() : settings.sidebar(),
+                template -> resolveLineText(player, template),
+                EvergreenScoreboard::parseComponent
+        );
     }
 
     private Component renderLine(Player player, String template) {
+        return parseComponent(resolveLineText(player, template));
+    }
+
+    private String resolveLineText(Player player, String template) {
         String line = settings.placeholderReplacements().apply(template, part -> resolvePlaceholders(player, part, template));
-        line = line.replace('\r', ' ').replace('\n', ' ');
-        line = HEX_COLOR.matcher(line).replaceAll("\u00a7#$1");
+        return line.replace('\r', ' ').replace('\n', ' ');
+    }
+
+    private static Component parseComponent(String line) {
+        String hexNormalized = line.indexOf("&#") >= 0 ? HEX_COLOR.matcher(line).replaceAll("\u00a7#$1") : line;
         return SECTION_SERIALIZER.deserialize(
-                org.bukkit.ChatColor.translateAlternateColorCodes('&', line));
+                org.bukkit.ChatColor.translateAlternateColorCodes('&', hexNormalized));
     }
 
     private String resolvePlaceholders(Player player, String part, String template) {
@@ -659,11 +679,20 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
             return part;
         }
         String line = part.replace("%world%", player.getWorld().getName());
-        if (line.contains("%player_x%") || line.contains("%player_y%") || line.contains("%player_z%")) {
+        boolean needCoords = line.contains("%player_x%") || line.contains("%player_y%") || line.contains("%player_z%");
+        boolean needLight = line.contains("%lightlevel_block%") || line.contains("%lightlevel_sky%");
+        if (needCoords || needLight) {
             Location location = player.getLocation();
-            line = line.replace("%player_x%", Integer.toString(location.getBlockX()))
-                    .replace("%player_y%", Integer.toString(location.getBlockY()))
-                    .replace("%player_z%", Integer.toString(location.getBlockZ()));
+            if (needCoords) {
+                line = line.replace("%player_x%", Integer.toString(location.getBlockX()))
+                        .replace("%player_y%", Integer.toString(location.getBlockY()))
+                        .replace("%player_z%", Integer.toString(location.getBlockZ()));
+            }
+            if (needLight) {
+                var block = location.getBlock();
+                line = line.replace("%lightlevel_block%", Integer.toString(block.getLightFromBlocks()))
+                        .replace("%lightlevel_sky%", Integer.toString(block.getLightFromSky()));
+            }
         }
         if (line.indexOf('%') >= 0) {
             try {

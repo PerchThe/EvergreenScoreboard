@@ -35,11 +35,20 @@ final class ShopHighlightTeams {
     }
 
     void refresh(Collection<PlayerSidebar> sidebars) {
-        Map<String, Highlight> next = new HashMap<>();
+        Map<String, Highlight> next = null;
         for (Team team : main.getTeams()) {
             if (team.getName().startsWith(TEAM_PREFIX) && team.getSize() > 0) {
+                if (next == null) {
+                    next = new HashMap<>();
+                }
                 next.put(team.getName(), new Highlight(team.getColor(), Set.copyOf(team.getEntries())));
             }
+        }
+        if (next == null) {
+            if (!highlights.isEmpty()) {
+                updateSidebars(sidebars, Map.of());
+            }
+            return;
         }
         updateSidebars(sidebars, next);
     }
