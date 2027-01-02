@@ -197,7 +197,10 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
             }
             return true;
         }
-        if (args.length != 0) {
+        ModuleMenu.ReturnTarget returnTarget = null;
+        if (args.length == 2 && (args[0].equalsIgnoreCase("--from") || args[0].equalsIgnoreCase("--back") || args[0].equalsIgnoreCase("from"))) {
+            returnTarget = ModuleMenu.resolveReturnTarget(args[1]);
+        } else if (args.length != 0) {
             return false;
         }
         if (!(sender instanceof Player player)) {
@@ -206,7 +209,7 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
         }
         PlayerSidebar sidebar = synchronizeSidebar(player);
         if (sidebar != null && !sidebar.alt()) {
-            ModuleMenu menu = new ModuleMenu(guiSettings);
+            ModuleMenu menu = new ModuleMenu(guiSettings, returnTarget);
             drawMenu(player, sidebar, menu);
             player.openInventory(menu.getInventory());
         }
@@ -260,6 +263,24 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
             return;
         }
         if (click == ClickType.LEFT) {
+            if (menu.isExternalBackSlot(slot)) {
+                ModuleMenu.ReturnTarget rt = menu.returnTarget();
+                player.closeInventory();
+                if (rt != null) {
+                    getServer().getScheduler().runTask(this, () -> {
+                        if (!player.isOnline()) {
+                            return;
+                        }
+                        if (rt.console()) {
+                            getServer().dispatchCommand(getServer().getConsoleSender(),
+                                    rt.command().replace("%player%", player.getName()));
+                        } else {
+                            player.performCommand(rt.command());
+                        }
+                    });
+                }
+                return;
+            }
             if (menu.isVisibilitySlot(slot)) {
                 sidebar.setVisible(!sidebar.visible());
                 player.getPersistentDataContainer().set(visibilityKey, PersistentDataType.BOOLEAN, sidebar.visible());

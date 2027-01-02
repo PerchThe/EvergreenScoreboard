@@ -9,6 +9,7 @@ import evergreen.scoreboard.ScoreboardSettings.ModuleEntry;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import net.kyori.adventure.text.Component;
@@ -34,12 +35,27 @@ final class ModuleMenu implements InventoryHolder {
     private static final Component REMOVE_MODULE = LEGACY.deserialize("&#7db597Click here &fto &cremove&f.");
     private static final Component OPEN_GROUP = LEGACY.deserialize("&#7db597Click here &fto &achoose&f.");
 
+    record ReturnTarget(String label, String command, boolean console) {}
+
+    static ReturnTarget resolveReturnTarget(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
+            case "preferences", "toggle", "toggles" -> new ReturnTarget("Preferences", "preferences", false);
+            case "guide" -> new ReturnTarget("Guide", "guide", false);
+            case "features" -> new ReturnTarget("Guide", "dm open features %player%", true);
+            default -> null;
+        };
+    }
+
     enum View {
         PRESETS, MODULES, GROUP, REORDER, COLORS
     }
 
     private final GuiSettings settings;
     private final Inventory inventory;
+    private final ReturnTarget returnTarget;
     private int page;
     private View view;
     private View backView;
@@ -47,17 +63,22 @@ final class ModuleMenu implements InventoryHolder {
     private Component activeGroupTitle;
 
     ModuleMenu(GuiSettings settings) {
-        this(settings, View.PRESETS, 0, View.PRESETS, null, null);
+        this(settings, null);
+    }
+
+    ModuleMenu(GuiSettings settings, ReturnTarget returnTarget) {
+        this(settings, View.PRESETS, 0, View.PRESETS, null, null, returnTarget);
     }
 
     private ModuleMenu(GuiSettings settings, View view, int page, View backView,
-                       String activeGroupId, Component activeGroupTitle) {
+                       String activeGroupId, Component activeGroupTitle, ReturnTarget returnTarget) {
         this.settings = settings;
         this.view = view;
         this.page = page;
         this.backView = backView;
         this.activeGroupId = activeGroupId;
         this.activeGroupTitle = activeGroupTitle;
+        this.returnTarget = returnTarget;
         Layout layout = layout();
         Component title = (view == View.GROUP && activeGroupTitle != null) ? activeGroupTitle : layout.title();
         this.inventory = Bukkit.createInventory(this, layout.size(), title);
@@ -96,6 +117,16 @@ final class ModuleMenu implements InventoryHolder {
                 Component.text("Edit scoreboard", NamedTextColor.GOLD),
                 List.of(Component.text("Add or remove individual modules", NamedTextColor.WHITE)));
         drawCustomizationButtons(color);
+        if (returnTarget != null) {
+            int slot = externalBackSlot();
+            if (slot >= 0 && slot < inventory.getSize()) {
+                ButtonStyle modBackStyle = settings.layout(View.MODULES).style(Button.BACK);
+                Material backMat = modBackStyle.material() != null ? modBackStyle.material() : Material.RED_STAINED_GLASS_PANE;
+                inventory.setItem(slot, item(backMat,
+                        LEGACY.deserialize("&8« &cBack to " + returnTarget.label()),
+                        List.of(LEGACY.deserialize("&#7db597Click here &fto return to " + returnTarget.label() + "."))));
+            }
+        }
     }
 
     private void drawVisibility(boolean visible, boolean showOptions) {
@@ -356,6 +387,19 @@ final class ModuleMenu implements InventoryHolder {
         return slot >= 0 && slot == layout().button(Button.VISIBILITY);
     }
 
+    int externalBackSlot() {
+        int slot = settings.layout(View.MODULES).button(Button.BACK);
+        return slot >= 0 ? slot : 0;
+    }
+
+    boolean isExternalBackSlot(int slot) {
+        return view == View.PRESETS && returnTarget != null && slot >= 0 && slot == externalBackSlot();
+    }
+
+    ReturnTarget returnTarget() {
+        return returnTarget;
+    }
+
     ScoreboardPreset presetAt(int slot) {
         int index = entryIndex(slot);
         List<ScoreboardPreset> presets = settings.presets();
@@ -456,12 +500,12 @@ final class ModuleMenu implements InventoryHolder {
     ModuleMenu newView(View destination) {
         boolean keepGroup = destination == View.GROUP || destination == View.REORDER || destination == View.COLORS;
         return new ModuleMenu(settings, destination, page, backViewFor(destination),
-                keepGroup ? activeGroupId : null, keepGroup ? activeGroupTitle : null);
+                keepGroup ? activeGroupId : null, keepGroup ? activeGroupTitle : null, returnTarget);
     }
 
     ModuleMenu openGroup(GroupEntry groupEntry) {
         return new ModuleMenu(settings, View.GROUP, page, View.MODULES,
-                groupEntry.group().id(), groupEntry.group().title());
+                groupEntry.group().id(), groupEntry.group().title(), returnTarget);
     }
 
     private View backViewFor(View destination) {
