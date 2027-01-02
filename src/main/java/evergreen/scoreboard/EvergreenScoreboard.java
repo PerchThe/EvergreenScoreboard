@@ -58,6 +58,7 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
     private NamespacedKey colorKey;
     private NamespacedKey visibilityKey;
     private NamespacedKey optionsKey;
+    private NamespacedKey placeholderCacheKey;
     private ScoreboardSettings settings;
     private AltSidebarSettings altSettings;
     private GuiSettings guiSettings;
@@ -78,6 +79,7 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
         colorKey = new NamespacedKey(this, "color");
         visibilityKey = new NamespacedKey(this, "visible");
         optionsKey = new NamespacedKey(this, "show_options");
+        placeholderCacheKey = new NamespacedKey(this, "placeholder_cache");
         try {
             loadSettings();
         } catch (IOException | InvalidConfigurationException exception) {
@@ -90,7 +92,10 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
         if (ShopHighlightTeams.isShopFinderEnabled(getServer().getPluginManager())) {
             startShopHighlightSync();
         }
-        getServer().getOnlinePlayers().forEach(this::synchronizeSidebar);
+        getServer().getOnlinePlayers().forEach(player -> {
+            seedPlaceholderCache(player);
+            synchronizeSidebar(player);
+        });
         startRefreshTask();
     }
 
@@ -98,6 +103,7 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
     public void onDisable() {
         stopShopHighlightSync();
         for (Player player : getServer().getOnlinePlayers()) {
+            savePlaceholderCache(player);
             PlayerSidebar sidebar = sidebars.get(player.getUniqueId());
             if (sidebar != null) {
                 sidebar.restore(player);
@@ -111,14 +117,38 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onJoin(PlayerJoinEvent event) {
-        synchronizeSidebar(event.getPlayer());
+        Player player = event.getPlayer();
+        seedPlaceholderCache(player);
+        synchronizeSidebar(player);
     }
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        UUID playerId = event.getPlayer().getUniqueId();
+        Player player = event.getPlayer();
+        savePlaceholderCache(player);
+        UUID playerId = player.getUniqueId();
         sidebars.remove(playerId);
         settings.placeholderRefreshIntervals().removePlayer(playerId);
+    }
+
+    private void seedPlaceholderCache(Player player) {
+        if (settings == null || placeholderCacheKey == null) {
+            return;
+        }
+        String saved = player.getPersistentDataContainer().get(placeholderCacheKey, PersistentDataType.STRING);
+        if (saved != null && !saved.isEmpty()) {
+            settings.placeholderRefreshIntervals().seedFromSerialized(player.getUniqueId(), saved);
+        }
+    }
+
+    private void savePlaceholderCache(Player player) {
+        if (settings == null || placeholderCacheKey == null) {
+            return;
+        }
+        String serialized = settings.placeholderRefreshIntervals().serializeLastKnownGood(player.getUniqueId());
+        if (serialized != null && !serialized.isEmpty()) {
+            player.getPersistentDataContainer().set(placeholderCacheKey, PersistentDataType.STRING, serialized);
+        }
     }
 
     @EventHandler
@@ -551,6 +581,9 @@ public final class EvergreenScoreboard extends JavaPlugin implements Listener {
         GuiSettings nextGui;
         try (var bundledGui = new InputStreamReader(getResource("gui.yml"), StandardCharsets.UTF_8)) {
             nextGui = GuiSettings.load(new File(getDataFolder(), "gui.yml"), bundledGui, palette, presets);
+        }
+        if (settings != null) {
+            nextSettings.placeholderRefreshIntervals().copyLastKnownGoodFrom(settings.placeholderRefreshIntervals());
         }
         settings = nextSettings;
         altSettings = nextAlt;
